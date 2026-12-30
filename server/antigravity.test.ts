@@ -344,12 +344,11 @@ test('Acp: the reason of an ended agent cut at 500 keeps a whole emoji', async (
   assert.ok(!/[\uD800-\uDBFF]/.test(err.message), 'no half of a surrogate pair');
 });
 
+/** Below 32768: from there on Linux gives out ports to every connection and listen(0) of the tests running beside this one. */
+const randomPort = () => 20000 + Math.floor(Math.random() * 12_000);
+
 test('the bridge waits for Dreamshift while it restarts: a refused connection and a 503 are tried again', async () => {
-  // A free port with nothing on it yet.
-  const probe = http.createServer();
-  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', () => r()));
-  const port = (probe.address() as { port: number }).port;
-  await new Promise((r) => probe.close(r));
+  const port = randomPort();
   const def = bridgeServer(process.execPath, `http://127.0.0.1:${port}/mcp/task1`, null);
   const child = spawn(def.command, def.args, { stdio: ['pipe', 'pipe', 'inherit'] });
   let out = '';

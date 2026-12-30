@@ -5,7 +5,6 @@ import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { until } from './testuntil.ts';
@@ -17,13 +16,8 @@ let port = 0;
 const sock = path.join(dir, 'http.sock');
 const admin = path.join(dir, 'admin.sock');
 
-async function freePort(): Promise<number> {
-  const s = net.createServer();
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
-  const p = (s.address() as net.AddressInfo).port;
-  await new Promise<void>((r) => s.close(() => r()));
-  return p;
-}
+/** Below 32768: from there on Linux gives out ports to every connection and listen(0) of the tests running beside this one. */
+const randomPort = () => 20000 + Math.floor(Math.random() * 12_000);
 
 before(async () => {
   const td = path.join(dir, 'data');
@@ -33,7 +27,7 @@ before(async () => {
   const now = Date.now();
   fs.writeFileSync(path.join(td, 'tasks.json'), JSON.stringify([{ id: 'agt1', title: 'T', prompt: 'x', cwd: home, model: 'm', status: 'input', busy: false, pending: 'reply', sessionId: null, autoTurns: 0, costUsd: 0, createdAt: now, updatedAt: now, queue: [], lastMode: 'continue' }]));
   fs.writeFileSync(path.join(td, 'settings.json'), JSON.stringify({ name: 'Alex', keepAwake: false, onboardedAt: 1 }));
-  port = await freePort();
+  port = randomPort();
   const env: Record<string, string> = {
     PATH: process.env.PATH!, HOME: home, TASKDESK_DATA: td, TASKDESK_PORT: String(port), TASKDESK_SOCKET: sock, TASKDESK_ADMIN_SOCKET: admin,
     TASKDESK_MODE: 'server', TASKDESK_PUBLIC_HOSTS: 'td.example.com', TASKDESK_BROWSER: 'off', TASKDESK_MOBILE: '0', TASKDESK_CLAUDE: '/usr/bin/false', TASKDESK_RETRO: 'off', TASKDESK_DEMO: '1',

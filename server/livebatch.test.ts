@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,13 +12,8 @@ import WebSocket from 'ws';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const s = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as net.AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
+/** Below 32768: from there on Linux gives out ports to every connection and listen(0) of the tests running beside this one. */
+const randomPort = () => 20000 + Math.floor(Math.random() * 12_000);
 
 test('a batch window gets the same messages in the same order, several per frame', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-livebatch-'));
@@ -29,7 +23,7 @@ test('a batch window gets the same messages in the same order, several per frame
   const now = Date.now();
   fs.writeFileSync(path.join(data, 'tasks.json'), JSON.stringify([{ id: 'aaaa0001', title: 'T', prompt: 'x', cwd: dir, model: 'm', status: 'input', busy: false, pending: 'reply', sessionId: null, autoTurns: 0, costUsd: 0, createdAt: now, updatedAt: now, queue: [], lastMode: 'continue' }]));
   fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ name: 'Alex', keepAwake: false, onboardedAt: 1 }));
-  const port = await freePort();
+  const port = randomPort();
   const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: path.join(dir, 'home'), TASKDESK_DATA: data, TASKDESK_PORT: String(port), TASKDESK_MOBILE: '0', TASKDESK_CLAUDE: '/usr/bin/false', TASKDESK_RETRO: 'off' };
   const child = spawn(process.execPath, ['server/index.ts'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';

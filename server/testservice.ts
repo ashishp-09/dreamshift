@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,13 +44,8 @@ export function removeServiceDirs() {
   sockDir = '';
 }
 
-async function freePort(): Promise<number> {
-  const s = net.createServer();
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
-  const port = (s.address() as net.AddressInfo).port;
-  await new Promise<void>((r) => s.close(() => r()));
-  return port;
-}
+/** Below 32768: from there on Linux gives out ports to every connection and listen(0) of the tests running beside this one. */
+const randomPort = () => 20000 + Math.floor(Math.random() * 12_000);
 
 /** Starts server/index.ts with its own data folder. `prepare` may add files to it before the service starts. `entry`: a
  *  script that imports server/index.ts itself (a test that also drives the service's store from inside it). */
@@ -92,7 +86,7 @@ export async function startService(name: string, multiplayer: boolean, extraEnv:
     `#!/bin/bash\necho "$*" >> '${runasLog}'\n[ "$1" = start ] && [ "$3" = git ] && printf '# branch.oid abc\\n# branch.head main\\n# branch.ab +2 -0\\n1 .M N... 100644 100644 100644 a b f.txt\\n? new.txt\\n'\nexit 0\n`,
     { mode: 0o755 },
   );
-  const port = await freePort();
+  const port = randomPort();
   const sock = path.join(sockDir, `${name}.sock`);
   const admin = path.join(sockDir, `${name}-admin.sock`);
   const child = spawn(process.execPath, [entry], {
