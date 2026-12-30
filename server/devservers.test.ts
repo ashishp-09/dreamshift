@@ -239,21 +239,49 @@ test('a fixed port another chat’s server still boots on is not given to a seco
   }
 });
 
+/** A free port below 32768: from there on Linux gives out ports to every connection and listen(0) of parallel tests. */
+async function freePort(): Promise<number> {
+  for (let i = 0; i < 100; i++) {
+    const port = 20000 + Math.floor(Math.random() * 12_000);
+    if (await portAnswers(port, 100)) continue;
+    const probe = net.createServer();
+    const bound = await new Promise<boolean>((resolve) => {
+      probe.once('error', () => resolve(false));
+      probe.listen(port, '127.0.0.1', () => resolve(true));
+    });
+    if (!bound) continue;
+    probe.close();
+    await once(probe, 'close');
+    return port;
+  }
+  throw new Error('no free port below 32768');
+}
+
 test('listDevServers does not report another chat’s running server as this chat’s own', { skip: process.platform === 'win32' }, async () => {
-  const probe = net.createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const { port } = probe.address() as net.AddressInfo;
-  probe.close();
-  await once(probe, 'close');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-devlist-'));
   fs.mkdirSync(path.join(root, '.taskdesk'));
+  const launchPath = path.join(root, '.taskdesk', 'launch.json');
   fs.writeFileSync(path.join(root, 'srv.mjs'), "import http from 'node:http'; http.createServer((_, r) => r.end('ok')).listen(Number(process.env.PORT), '127.0.0.1');");
-  fs.writeFileSync(path.join(root, '.taskdesk', 'launch.json'), JSON.stringify({ configurations: [{ name: 'web', runtimeExecutable: process.execPath, runtimeArgs: ['srv.mjs'], port, autoPort: true }] }));
   const a = { id: 'list-owner-a', cwd: root } as Parameters<typeof listDevServers>[0];
   const b = { id: 'list-owner-b', cwd: root } as Parameters<typeof listDevServers>[0];
   try {
-    assert.equal((await startDevServer(a, 'web')).ok, true);
-    assert.equal((await listDevServers(a)).servers[0]?.running, true);
+    let port = 0;
+    let started: Awaited<ReturnType<typeof startDevServer>> | undefined;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      port = await freePort();
+      fs.writeFileSync(launchPath, JSON.stringify({ configurations: [{ name: 'web', runtimeExecutable: process.execPath, runtimeArgs: ['srv.mjs'], port, autoPort: true }] }));
+      started = await startDevServer(a, 'web');
+      if (!started.ok) break;
+      const viewA = (await listDevServers(a)).servers[0];
+      if (started.port === port && viewA?.startedAt != null) break;
+      // Another process took `port` before chat A bound it (autoPort moved chat A elsewhere, or srv.mjs lost the bind).
+      await stopDevServer(a, 'web');
+    }
+    assert.equal(started?.ok, true, started?.error);
+    assert.equal(started?.port, port);
+    const viewA = (await listDevServers(a)).servers[0];
+    assert.equal(viewA?.running, true);
+    assert.equal(typeof viewA?.startedAt, 'number');
     assert.equal((await listDevServers(b)).servers[0]?.running, false);
     assert.equal((await startDevServer(b, 'web')).ok, true);
     await stopDevServer(b, 'web');
