@@ -5,6 +5,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { until } from './testuntil.ts';
+import { randomPort } from './testport.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,8 +21,7 @@ delete process.env.TASKDESK_DICTATION;
 delete process.env.TASKDESK_SPEECH_AUTO;
 process.env.TASKDESK_WHISPER_TIMEOUT_MS = '1500';
 
-/** Below 32768: from there on Linux gives out ports to every connection and listen(0) of the tests running beside this one. */
-const port = 20000 + Math.floor(Math.random() * 12_000);
+const port = randomPort();
 process.env.TASKDESK_WHISPER_PORT = String(port);
 
 // whisper.cpp's model where dictate.ts looks for it, and a fake whisper-server: /health is ok, /inference answers at

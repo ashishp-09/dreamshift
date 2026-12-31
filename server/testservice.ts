@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { until } from './testuntil.ts';
+import { randomPort } from './testport.ts';
 
 export const person = (id: string, name: string, admin: boolean) => ({
   id,
@@ -43,9 +44,6 @@ export function removeServiceDirs() {
   if (sockDir) fs.rmSync(sockDir, { recursive: true, force: true });
   sockDir = '';
 }
-
-/** Below 32768: from there on Linux gives out ports to every connection and listen(0) of the tests running beside this one. */
-const randomPort = () => 20000 + Math.floor(Math.random() * 12_000);
 
 /** Starts server/index.ts with its own data folder. `prepare` may add files to it before the service starts. `entry`: a
  *  script that imports server/index.ts itself (a test that also drives the service's store from inside it). */

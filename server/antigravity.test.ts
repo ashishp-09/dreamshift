@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { until } from './testuntil.ts';
+import { randomPort } from './testport.ts';
 import { Acp, BRIDGE, acpErrorMessage, unwrapJsonError, Updates, agySupportsSteer, isAcpSteerBusy, isAcpSteerDeclined, allowPermission, guardedPermission, isReadOnlyPermission, permissionCall, readOnlyPermission, rejectPermission, bridgeServer, parseAgyWarning, parseModels, parseUsage, toolEvent, type AcpPromptResult, type ToolEv } from './antigravity.ts';
 
 test('parseModels reads the id and label lines of agy models', () => {
@@ -343,9 +344,6 @@ test('Acp: the reason of an ended agent cut at 500 keeps a whole emoji', async (
   const err = (await failed) as Error;
   assert.ok(!/[\uD800-\uDBFF]/.test(err.message), 'no half of a surrogate pair');
 });
-
-/** Below 32768: from there on Linux gives out ports to every connection and listen(0) of the tests running beside this one. */
-const randomPort = () => 20000 + Math.floor(Math.random() * 12_000);
 
 test('the bridge waits for Dreamshift while it restarts: a refused connection and a 503 are tried again', async () => {
   const port = randomPort();

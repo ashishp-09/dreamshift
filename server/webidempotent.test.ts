@@ -9,11 +9,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { until } from './testuntil.ts';
+import { randomPort } from './testport.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-/** Below 32768: from there on Linux gives out ports to every connection and listen(0) of the tests running beside this one. */
-const randomPort = () => 20000 + Math.floor(Math.random() * 12_000);
 
 test('a web reply sent again with the same Idempotency-Key reaches the task once', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-webidem-'));

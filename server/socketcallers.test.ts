@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { until } from './testuntil.ts';
+import { randomPort } from './testport.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = fs.mkdtempSync(path.join('/tmp', 'td-zz1-'));
@@ -15,9 +16,6 @@ let child: ReturnType<typeof spawn>;
 let port = 0;
 const sock = path.join(dir, 'http.sock');
 const admin = path.join(dir, 'admin.sock');
-
-/** Below 32768: from there on Linux gives out ports to every connection and listen(0) of the tests running beside this one. */
-const randomPort = () => 20000 + Math.floor(Math.random() * 12_000);
 
 before(async () => {
   const td = path.join(dir, 'data');
