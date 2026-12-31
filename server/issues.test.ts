@@ -120,6 +120,33 @@ test('Undo of a removed shared group: same id, a teammate\'s to-do back in it, o
   assert.throws(() => issues.restoreGroup(ann, g.id), /no longer/);
 });
 
+test('removing a group clears its id from linked done cards and openTodos (also teammates’ in a shared group); Undo puts it back', () => {
+  const g = issues.addGroup('ann', { name: 'CardClear', shared: true });
+  const tAnn = store.createTask({ prompt: 'Ann launch', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
+  const cAnn = store.addEvent(tAnn.id, { kind: 'done', summary: 'Done', links: [], todos: [{ text: 'Send email', group: g.id }] } as never);
+  issues.syncCardTodos(tAnn.id);
+  issues.removeGroup(ann, g.id);
+  const annGroup = () => {
+    const c = store.getEvents(tAnn.id).find((e) => e.id === cAnn.id);
+    return c?.kind === 'done' ? c.todos?.[0]?.group : 'wrong';
+  };
+  assert.equal(annGroup(), undefined);
+  assert.equal(openTodosOf(store.getEvents(tAnn.id))[0]?.group, undefined);
+  issues.restoreGroup(ann, g.id);
+  assert.equal(annGroup(), g.id);
+  assert.equal(openTodosOf(store.getEvents(tAnn.id))[0]?.group, g.id);
+
+  // Also through todos.removeGroup when removing a shared group with a teammate's done card.
+  const g2 = issues.addGroup('ann', { name: 'TeamCardClear', shared: true });
+  const tBob = store.createTask({ prompt: 'Bob ops', cwd: dir, model: 'm', owner: 'bob' } as Parameters<typeof store.createTask>[0]);
+  const cBob = store.addEvent(tBob.id, { kind: 'done', summary: 'Done', links: [], todos: [{ text: 'Rotate key', group: g2.id }] } as never);
+  issues.syncCardTodos(tBob.id);
+  todos.removeGroup(ann, g2.id);
+  const bobCard = store.getEvents(tBob.id).find((e) => e.id === cBob.id);
+  assert.equal((bobCard?.kind === 'done' ? bobCard.todos?.[0]?.group : 'wrong'), undefined);
+  assert.equal(openTodosOf(store.getEvents(tBob.id))[0]?.group, undefined);
+});
+
 test('a to-do given away from a private group shows for the person who does it, the rest of the group stays private', () => {
   const g = issues.addGroup('ann', { name: 'Office', shared: false });
   const given = issues.addIssue(ann, { title: 'Order the printer', group: g.id, assignee: 'bob' });

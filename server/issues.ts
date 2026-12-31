@@ -743,11 +743,13 @@ export function removeGroup(actor: Actor, id: string) {
   const index = f.groups.indexOf(g);
   f.groups.splice(index, 1);
   const members: string[] = [];
-  for (const i of f.issues) if (i.group === id) delete i.group, members.push(i.id);
+  const cleared: Issue[] = [];
+  for (const i of f.issues) if (i.group === id) delete i.group, members.push(i.id), cleared.push(i);
   save(f);
   const now = Date.now();
   for (const [k, r] of removedGroups) if (now - r.at > UNDO_MS) removedGroups.delete(k);
   removedGroups.set(id, { group: { ...g }, index, members, by: me, at: now });
+  for (const i of cleared) pushToCard(i);
 }
 
 /** Puts a removed group back (Undo), with the same id, colour, key and sharing, at its place in the list; its issues that
