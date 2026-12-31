@@ -414,13 +414,17 @@ export async function unlink(person: string | null): Promise<WaStatus> {
   }
   conns.delete(key);
   fs.rmSync(authDir(person), { recursive: true, force: true });
-  // The shares end with the number: a number linked later carries no guest and no open code until shared again.
-  const { guests, invites } = readConfig(person);
-  if (Object.keys(guests ?? {}).length || Object.keys(invites ?? {}).length) {
-    for (const g of new Set(Object.values(guests ?? {}))) if (readConfig(g).line === person) writeConfig(g, { line: null, replyTo: null });
-    writeConfig(person, { guests: {}, invites: {} });
-  }
+  endShares(person);
   return status(person);
+}
+
+/** The shares end with the link, in the app or on the phone: a number linked later carries no guest and no open code
+ *  until shared again. */
+function endShares(person: string | null) {
+  const { guests, invites } = readConfig(person);
+  if (!Object.keys(guests ?? {}).length && !Object.keys(invites ?? {}).length) return;
+  for (const g of new Set(Object.values(guests ?? {}))) if (readConfig(g).line === person) writeConfig(g, { line: null, replyTo: null });
+  writeConfig(person, { guests: {}, invites: {} });
 }
 
 /** Forgets the chat task: the next message starts a fresh one. */
@@ -520,6 +524,7 @@ async function connect(person: string | null, opts: { pair?: string | null; fres
         conn.stopped = true;
         dropQrFile(conn);
         fs.rmSync(authDir(person), { recursive: true, force: true });
+        endShares(person);
         return;
       }
       // Linking ended without a scan (the QR codes ran out): stop until the person starts it again.

@@ -20,6 +20,50 @@ final class PhoneConnectionTests: XCTestCase {
     }
 
     @MainActor
+    func testUndoOfANewChatKeepsItWhenWorkArrivedSinceTheRead() async throws {
+        let posts = Locked([String]())
+        let server = try LocalHTTPStub { req in
+            let json = ["Content-Type": "application/json"]
+            if req.method == "GET" { return .reply(status: 200, headers: json, body: "[]") }
+            posts.withLock { $0.append(req.path) }
+            return .reply(status: 409, headers: json, body: #"{"error":"The chat has work in it now. Delete it from its menu."}"#)
+        }
+        defer { server.stop() }
+        let store = Store()
+        store.pairing = Pairing(host: "127.0.0.1", port: server.port, token: String(repeating: "b", count: 32))
+        await store.undoNewChat("Started a chat", "t1") { XCTFail("Undo should have been refused") }
+        XCTAssertEqual(posts.value, ["/api/tasks/t1/undo-create"])
+        XCTAssertTrue(store.flash?.text.contains("has work in it now") == true)
+    }
+
+    /// Archive from the list says so with Undo, which puts the chat back as it was, with its reminder.
+    @MainActor
+    func testArchiveFromTheListHasUndoThatPutsTheReminderBack() async throws {
+        let posts = Locked([(path: String, body: Data)]())
+        let server = try LocalHTTPStub { req in
+            if req.method == "POST" { posts.withLock { $0.append((req.path, req.body)) } }
+            return .reply(status: 200, headers: ["Content-Type": "application/json"], body: req.method == "GET" ? "[]" : "{}")
+        }
+        defer { server.stop() }
+        let store = Store()
+        store.pairing = Pairing(host: "127.0.0.1", port: server.port, token: String(repeating: "b", count: 32))
+        var chat = TaskItem(id: "t1", title: "Plan the trip", cwd: "/", status: "input", busy: false, pending: "done", updatedAt: 1)
+        chat.remindAt = (Date().timeIntervalSince1970 * 1000).rounded() + 3_600_000
+        await store.archive(chat)
+        XCTAssertEqual(store.flash?.text, tr("Archived"))
+        XCTAssertNil(store.flash?.reopen)
+        let undo = try XCTUnwrap(store.flash?.undo)
+        undo()
+        for _ in 0..<300 where posts.value.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(posts.value.map(\.path), ["/api/tasks/t1/archive", "/api/tasks/t1/restore"])
+        let body = try XCTUnwrap(posts.value.last.flatMap { try JSONSerialization.jsonObject(with: $0.body) as? [String: Any] })
+        XCTAssertEqual(body["status"] as? String, "input")
+        XCTAssertEqual(body["pending"] as? String, "done")
+        XCTAssertEqual(body["remindAt"] as? Double, chat.remindAt)
+        XCTAssertEqual(body["resume"] as? Bool, false)
+    }
+
+    @MainActor
     func testFindKeepsAReplyPolledWhileTheWholeChatLoads() async throws {
         let started = Locked(false), release = DispatchSemaphore(value: 0)
         let server = try LocalHTTPStub(concurrent: true) { req in

@@ -131,6 +131,27 @@ test('undo send: after the window it goes out once through the Inbox send path; 
   assert.equal(sent.length, 1);
 });
 
+test('a reply answers only what was there when it was written: a newer message keeps the conversation open', async () => {
+  const id = await thread('t-newer');
+  const read = (m: { id: string; from: string; fromMe?: boolean; at: number; text: string }) => applyResults(null, [{ id: src.id, ok: true, threads: [{ ext: 't-newer', subject: 'Pricing', url: '', people: ['Ann'], messages: [m] }] } as never], now);
+  const state = () => [inbox.findThread(null, id)!.state, inbox.findThread(null, id)!.unread];
+  const closes = () => inbox.answeredToDone(null, now).some((t) => t.id === id);
+  for (const mode of ['reply', 'forward']) {
+    await api('POST', '/api/inbox/outbox', { key: `newer-${mode}`, kind: 'reply', thread: id, sendAt: now + 3600_000, body: { text: 'Confirmed.', mode, ...(mode === 'forward' ? { to: 'max@example.com' } : {}) } });
+    now += 60_000;
+    read({ id: `newer-${mode}`, from: 'Ann', at: now, text: 'Stop, the price changed.' });
+    now += 3600_000;
+    await out.tickOut(null, now);
+    assert.equal(out.readOut(null).items.find((i) => i.id === `newer-${mode}`)!.state, 'sent');
+    const mine = inbox.findThread(null, id)!.messages.at(-1)!;
+    assert.deepEqual([mine.fromMe, ...state(), closes()], [true, 'needs', true, false], mode);
+    read({ ...mine, from: 'Me', fromMe: true }); // Gmail's own copy of it
+    assert.equal(closes(), false, 'also after the sync read the sent copy');
+  }
+  await api('POST', `/api/inbox/threads/${id}/send`, { text: 'Then we wait.' });
+  assert.equal(state()[0], 'done', 'a reply written with it there answers it');
+});
+
 test('a restart: a waiting send goes out after it; one in the middle of sending is failed "Not sure", never sent again', async () => {
   const id = await thread('t3');
   await api('POST', '/api/inbox/outbox', { key: 'restart-03', kind: 'reply', thread: id, body: { text: 'After the restart.' } });

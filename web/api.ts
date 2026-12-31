@@ -785,6 +785,10 @@ function list<T>(url: string, what: string): Promise<T[]> {
 
 export type PlaceStatus = { ok: boolean; error?: string; claude?: string; account?: string | null; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; git?: boolean; checkedAt: number };
 export type Place = { id: string; name: string; ssh?: string; home?: string; /** custom Claude Code binary path on an SSH place */ claude?: string; /** the person's own Mac, through Dreamshift there */ mac?: boolean; default: boolean; tasks: number; status: PlaceStatus };
+/** What Undo needs to put a removed SSH place back (undoapi.ts): its saved fields, and whether new chats ran there. */
+export type RemovedPlace = { place: { id?: string; name: string; ssh: string; home?: string; claude?: string }; default: boolean };
+/** An agent's account order before a change, and the agent's name for the Undo text (undoapi.ts). */
+export type AccountOrderBefore = { name: string; order: string[] };
 
 export type Upload = { path: string; name: string; size: number };
 export type VoiceMeta = { id: string; seconds: number; state: 'pending' | 'done' | 'empty' | 'failed'; text?: string; error?: string; /** dictated text sent before it was ready: a plain message, no audio */ asText?: boolean };
@@ -1123,7 +1127,7 @@ const rawApi = {
   models: () => list<Model>('/api/models', 'model list'),
   places: (fresh = false) => list<Place>(`/api/places${fresh ? '?fresh=1' : ''}`, 'place list'),
   addPlace: (body: { id?: string; name: string; ssh: string; home?: string; claude?: string }) => call<Place>('POST', '/api/places', body),
-  removePlace: (id: string) => call('POST', `/api/places/${id}/remove`, {}),
+  removePlace: (id: string, _was?: RemovedPlace) => call('POST', `/api/places/${id}/remove`, {}),
   defaultPlace: (place: string) => call('POST', '/api/places/default', { place }),
   setPlace: (taskId: string, place: string) => call('POST', `/api/tasks/${taskId}/place`, { place }),
   providers: (refresh?: boolean) => call<{ providers: ProviderStatus[]; preferredAccount?: InUse | null; use: Use; subscriptions?: string[]; fallback?: Fallback; switchModes?: Record<string, SwitchMode>; /** the one account new tasks take (inuse.ts); missing on an older server */ inUse?: InUse | null }>('GET', `/api/providers${refresh ? '?refresh=1' : ''}`),
@@ -1135,7 +1139,7 @@ const rawApi = {
   addProvider: (body: { kind: ProviderKind; email?: string; baseUrl?: string; key?: string; keyless?: boolean; models?: string[]; agent?: string }) => call<ProviderStatus>('POST', '/api/providers', body),
   updateProvider: (id: string, body: { email?: string; baseUrl?: string; key?: string; keyless?: boolean; models?: string[]; loop?: boolean }) => call<ProviderStatus>('POST', `/api/providers/${id}`, body),
   removeProvider: (id: string) => call('POST', `/api/providers/${id}/delete`, {}),
-  providerAccountOrder: (id: string, order: string[]) => call<{ ok: boolean }>('POST', `/api/providers/${encodeURIComponent(id)}/account-order`, { order }),
+  providerAccountOrder: (id: string, order: string[], _was?: AccountOrderBefore) => call<{ ok: boolean }>('POST', `/api/providers/${encodeURIComponent(id)}/account-order`, { order }),
   providerCap: (id: string, cap: UsageCap) => call<{ ok: boolean; cap: UsageCap | null }>('POST', `/api/providers/${encodeURIComponent(id)}/cap`, cap),
   providerCheck: (id: string) => call<ProviderStatus>('POST', `/api/providers/${encodeURIComponent(id)}/check`, {}),
   providerAccountSharing: (provider: string, accountId: string, change: { owner?: string; sharedWith?: string[] }) =>
@@ -1234,7 +1238,7 @@ const rawApi = {
   restore: (id: string, s: { status: Status; pending: Pending; remindAt?: number | null; remindThen?: Task['remindThen']; resume?: boolean; jobs?: boolean }) =>
     call('POST', `/api/tasks/${id}/restore`, s),
   archiveBot: (id: string) => call('POST', `/api/tasks/${id}/archive`, { endJobs: true }),
-  action: (id: string, action: 'archive' | 'unarchive' | 'stop' | 'resume' | 'delete' | 'unremind' | 'unschedule') => call('POST', `/api/tasks/${id}/${action}`, {}),
+  action: (id: string, action: 'archive' | 'unarchive' | 'stop' | 'resume' | 'delete' | 'undo-create' | 'unremind' | 'unschedule') => call('POST', `/api/tasks/${id}/${action}`, {}),
   /** What going back to a message would change: files (dry run) and whether the conversation can go back. */
   rewindPreview: (id: string, eventId: string) => call<RewindPreview>('POST', `/api/tasks/${id}/rewind-preview`, { eventId }),
   rewind: (id: string, eventId: string, opts: { code: boolean; conversation: boolean }) => call<{ text: string; files: FilesPreview | null }>('POST', `/api/tasks/${id}/rewind`, { eventId, ...opts }),

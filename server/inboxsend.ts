@@ -19,7 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { DATA_DIR, broadcast } from './store.ts';
 import { clip } from '../shared/text/clip.ts';
 import { setAside } from './setaside.ts';
-import { findThread, markSent, readInbox, updateThread, type InboxThread } from './inbox.ts';
+import { answersUpTo, findThread, markSent, readInbox, updateThread, type InboxThread } from './inbox.ts';
 import { isMultiplayer, listPeople } from './people.ts';
 import { recipientsTooLong } from './inboxsync.ts';
 import { recipientsError } from '../kit/lib/inboxsync.mjs';
@@ -166,7 +166,7 @@ export async function createSend(person: string | null, input: Record<string, un
   const item: OutItem = {
     id: key,
     kind,
-    ...(thread ? { thread: thread.id } : {}),
+    ...(thread ? { thread: thread.id, upTo: answersUpTo(thread) } : {}),
     source,
     body,
     createdAt: now,

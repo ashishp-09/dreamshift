@@ -2151,8 +2151,7 @@ class Store(app: Application) : AndroidViewModel(app) {
             val why = try {
                 if (NewChatUndo.wentOn(api.events(id))) tr("The chat has work in it now. Delete it from its menu.")
                 else {
-                    runCatching { api.action(id, "stop") }
-                    api.action(id, "delete")
+                    api.action(id, "undo-create")
                     null
                 }
             } catch (e: ApiException) {
@@ -2685,28 +2684,62 @@ class Store(app: Application) : AndroidViewModel(app) {
     private fun undoArchive(t: TaskItem) {
         // Working between turns: the archive's stop ended that, so it comes back Stopped, with Resume, as on the web.
         val stopped = t.status == "working" && !t.busy
-        action(t.id, "restore", mapOf(
-            "status" to (if (stopped) "input" else t.status),
-            "pending" to (if (stopped) "stopped" else t.pending),
-            "remindAt" to t.remindAt,
-            "remindThen" to t.remindThen?.let { mapOf("reply" to it.reply, "askId" to it.askId) },
-            "resume" to t.busy,
-        ))
+        action(t.id, "restore", restoreBody(t, if (stopped) "input" else t.status, if (stopped) "stopped" else t.pending, resume = t.busy))
+    }
+
+    /** The body of `restore`: a state, and the reminder of `t` with its follow-up. */
+    private fun restoreBody(t: TaskItem, status: String, pending: String?, resume: Boolean): Map<String, Any?> = mapOf(
+        "status" to status,
+        "pending" to pending,
+        "remindAt" to t.remindAt,
+        "remindThen" to t.remindThen?.let { mapOf("reply" to it.reply, "askId" to it.askId) },
+        "resume" to resume,
+    )
+
+    /** The toast of a reminder set, moved or removed. Its Undo puts the reminder of `before`, the chat from before it,
+     *  back (the iPhone's `reminderBack`): with one, `restore` with its time and follow-up; with none, `unremind`, which
+     *  also deletes a chat its follow-up was split off into. A reminder never changes the chat's state, so that one stays
+     *  as it is now, and a turn that ended meanwhile does not go on again. `before` null (a chat the list does not
+     *  have): no Undo rather than a wrong one. */
+    private fun reminderToast(what: String, before: TaskItem?): Toast {
+        if (before == null) return Toast(what)
+        return undoToast(what) { api ->
+            if ((before.remindAt ?: 0.0) > System.currentTimeMillis()) {
+                val now = tasks.value.firstOrNull { it.id == before.id } ?: before
+                api.action(before.id, "restore", restoreBody(before, now.status, now.pending, resume = false))
+            } else {
+                api.action(before.id, "unremind")
+            }
+        }
     }
 
     fun unarchive(id: String) = action(id, "unarchive") { toast.value = Toast(tr("Back in Active")) }
 
     /** Hides the task until `until` (ms). */
-    fun remind(id: String, until: Long) =
-        action(id, "remind", mapOf("until" to until)) { decided(id, tr("Reminder set · back {when}", "when" to RemindTimes.text(until)), undo = { action(id, "unremind") }, leave = true) }
+    fun remind(id: String, until: Long) {
+        val before = tasks.value.firstOrNull { it.id == id }
+        action(id, "remind", mapOf("until" to until)) {
+            val note = tr("Reminder set · back {when}", "when" to RemindTimes.text(until))
+            decided(id, note, undo = reminderToast(note, before).undo, leave = true)
+        }
+    }
+
+    /** Unremind (the chat's menu): the chat is back at once, with Undo. */
+    fun unremind(id: String) {
+        val before = tasks.value.firstOrNull { it.id == id }
+        action(id, "unremind") { toast.value = reminderToast(tr("Reminder removed"), before) }
+    }
 
     /** The agent's own reminder: a remind option of a card (`askId`, `option`) or a remind step of the done card (`step`).
      *  The server reads its time and keeps its follow-up. */
-    fun remindFrom(id: String, from: Map<String, Any?>) =
+    fun remindFrom(id: String, from: Map<String, Any?>) {
+        val before = tasks.value.firstOrNull { it.id == id }
         action(id, "remind", from) {
             val until = tasks.value.firstOrNull { it.id == id }?.remindAt?.toLong()
-            decided(id, until?.let { tr("Reminder set · back {when}", "when" to RemindTimes.text(it)) } ?: tr("Reminder set"), undo = { action(id, "unremind") }, leave = true)
+            val note = until?.let { tr("Reminder set · back {when}", "when" to RemindTimes.text(it)) } ?: tr("Reminder set")
+            decided(id, note, undo = reminderToast(note, before).undo, leave = true)
         }
+    }
 
     /** Priority on for `minutes` (null: until turned off), or off (POST /api/tasks/<id>/priority). */
     fun setPriority(id: String, on: Boolean, minutes: Int? = null) {
@@ -3007,7 +3040,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     }
 
     /** A row's swipe or long-press menu: archive, unarchive, remind (in 1 hour) or unremind. The row leaves at once;
-     *  Archive and the reminder say so in the toast, with Undo. */
+     *  Archive, the reminder and Unremind say so in the toast, with Undo. */
     fun listAction(t: TaskItem, name: String) {
         if (name == "delete") return deleteChat(t.id)
         val id = t.id
@@ -3019,7 +3052,8 @@ class Store(app: Application) : AndroidViewModel(app) {
             if (!ok) return@launch
             when (name) {
                 "archive" -> toast.value = Toast(if (t.isStandingBot) tr("Back in Bots") else if (t.hasWorkflow) tr("Back in Scheduled") else tr("Archived"), undo = { undoArchive(t) })
-                "remind" -> toast.value = Toast(tr("Reminder set · back {when}", "when" to RemindTimes.text(until)), undo = { action(id, "unremind") })
+                "remind" -> toast.value = reminderToast(tr("Reminder set · back {when}", "when" to RemindTimes.text(until)), t)
+                "unremind" -> toast.value = reminderToast(tr("Reminder removed"), t)
             }
         }
     }
@@ -3031,7 +3065,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ok = call { it.action(id, "remind", mapOf("until" to until)) }
             hidden.value = hidden.value - id
-            if (ok) toast.value = Toast(tr("Reminder set · back {when}", "when" to RemindTimes.text(until)), undo = { action(id, "unremind") })
+            if (ok) toast.value = reminderToast(tr("Reminder set · back {when}", "when" to RemindTimes.text(until)), t)
         }
     }
 

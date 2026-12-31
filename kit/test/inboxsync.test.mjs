@@ -839,6 +839,34 @@ test('mirrorAction: Gmail labels for archive, inbox, read and unread; Slack mark
   assert.equal((await s.mirrorAction({ channel: 'email', connector: 'google-work', ext: 't9', action: 'archive' }, { fetcher: refused, dir })).ok, false)
 })
 
+test('mirrorAction: archive and read leave out a mail that came in after the last sync', async () => {
+  gmailSetup()
+  const box = { m1: ['INBOX'], m2: ['SENT'], m3: ['INBOX', 'UNREAD'] }
+  let added = [{ id: 'm3', threadId: 't9' }, { id: 'x1', threadId: 'other' }]
+  let calls = []
+  const fetcher = async (url, init = {}) => {
+    const u = new URL(url)
+    const p = u.pathname.replace('/gmail/v1/users/me', '')
+    calls.push(init.body ? [p, JSON.parse(init.body)] : [p + u.search])
+    if (p === '/messages/batchModify') return new Response(null, { status: 204 })
+    if (p === '/history') return added ? new Response(JSON.stringify({ history: added.map(message => ({ messagesAdded: [{ message }] })) })) : new Response('{}', { status: 404 })
+    return new Response(JSON.stringify({ id: 't9', messages: Object.entries(box).map(([id, labelIds]) => ({ id, labelIds })) }))
+  }
+  const run = async (action, messages = ['m1', 'm2']) => {
+    calls = []
+    assert.deepEqual(await s.mirrorAction({ channel: 'email', connector: 'google-work', ext: 't9', action, cursor: '500', messages }, { fetcher, dir }), { ok: true })
+    return calls
+  }
+  const history = ['/history?startHistoryId=500&historyTypes=messageAdded&labelId=INBOX&maxResults=500']
+  const whole = remove => ['/threads/t9/modify', { removeLabelIds: [remove] }]
+  assert.deepEqual(await run('archive'), [history, ['/threads/t9?format=minimal'], ['/messages/batchModify', { ids: ['m1'], removeLabelIds: ['INBOX'] }]])
+  assert.deepEqual(await run('read'), [history, ['/threads/t9?format=minimal']], 'only the new one is unread: nothing to change')
+  assert.deepEqual(await run('archive', ['m1', 'm2', 'm3']), [history, whole('INBOX')], 'the Inbox has it: the whole thread')
+  assert.deepEqual(await run('inbox'), [['/threads/t9/modify', { addLabelIds: ['INBOX'] }]], 'back in the inbox: always the whole thread')
+  added = null
+  assert.deepEqual(await run('read'), [history, whole('UNREAD')], 'a cursor Gmail no longer knows: the whole thread')
+})
+
 test('Gmail quota: which errors wait, Retry-After, the pacer spaces requests and keeps to its budget', async () => {
   assert.equal(s.isQuotaError({ status: 429 }), true)
   assert.equal(s.isQuotaError({ status: 403, reasons: ['rateLimitExceeded'] }), true)
@@ -1502,10 +1530,13 @@ test('readMail: an image named many times stays a cid: address (no copy per ment
   const mail = (id, html, n) => ({ id, payload: { mimeType: 'multipart/related', parts: [{ mimeType: 'text/html', body: { data: b64(html) } }, ...Array.from({ length: n }, (_, k) => img(k, 399_000))] } })
   const unnamed = mail('unnamed', '<img src="cid:c0">', 1)
   delete unnamed.payload.parts[1].filename
+  const embedded = mail('embedded', '<img src="cid:c0">', 1)
+  embedded.payload.parts[1].body = { data: '-_8=', size: 2 }
   const thread = { messages: [
     mail('evil', '<img src="cid:c0">'.repeat(1000), 1),
     mail('news', Array.from({ length: 6 }, (_, k) => `<img src="cid:c${k}">`).join(''), 6),
     unnamed,
+    embedded,
   ] }
   const fetched = []
   const fetcher = async url => {
@@ -1522,6 +1553,8 @@ test('readMail: an image named many times stays a cid: address (no copy per ment
   assert.ok(!news.html.includes('cid:') && news.html.split('data:image/png;base64,').length === 7)
   assert.equal(r.messages[2].html, '<img src="data:image/png;base64,' + data + '">')
   assert.deepEqual(r.messages[2].files, [])
+  assert.equal(r.messages[3].html, '<img src="data:image/png;base64,+/8=">')
+  assert.ok(!fetched.some(p => p.includes('/embedded/')))
 
   const pair = mail('pair', '<img src="cid:c1"><img src="cid:c10">', 0)
   const [body] = pair.payload.parts
@@ -1628,6 +1661,25 @@ test('mailParts and readMail: uppercase CID: scheme renders inline', async () =>
   const fetcher = async url => url.includes('/attachments/') ? Response.json({ data: 'aGk=' }) : Response.json({ messages: [{ id: 'm1', payload }] })
   const r = await s.readMail({ channel: 'email', connector: 'google-work', account: 'me@example.com', ext: 't1' }, { fetcher, dir })
   assert.equal(r.messages[0].html, '<img src="data:image/png;base64,aGk=">')
+})
+
+test('mailParts and readMail: percent-encoded cid: URLs and padded Content-ID headers render inline', async () => {
+  fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } } } }))
+  fs.mkdirSync(path.join(dir, 'google'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'google', 'me@example.com.json'), JSON.stringify({ token: 'ya29.ok', expiry: '2999-01-01T00:00:00Z', refresh_token: 'r', client_id: 'c', token_uri: 'https://oauth2.googleapis.com/token' }))
+  const payload = {
+    mimeType: 'multipart/related',
+    parts: [
+      { mimeType: 'text/html', body: { data: enc('<img src="cid:image001.png%4001DA1234"><img src="cid:logo@example.com"><img src="cid:bad%ZZ">') } },
+      { filename: 'image001.png', mimeType: 'image/png', headers: [{ name: 'Content-ID', value: '<image001.png@01DA1234>' }], body: { attachmentId: 'a1', size: 10 } },
+      { filename: 'logo.png', mimeType: 'image/png', headers: [{ name: 'Content-ID', value: ' <logo@example.com> ' }], body: { attachmentId: 'a2', size: 10 } },
+    ],
+  }
+  assert.deepEqual(s.mailParts(payload).inline.map(x => x.cid), ['image001.png@01DA1234', 'logo@example.com'])
+  assert.deepEqual(s.mailParts(payload).files, [])
+  const fetcher = async url => url.includes('/attachments/') ? Response.json({ data: 'aGk=' }) : Response.json({ messages: [{ id: 'm1', payload }] })
+  const r = await s.readMail({ channel: 'email', connector: 'google-work', account: 'me@example.com', ext: 't1' }, { fetcher, dir })
+  assert.equal(r.messages[0].html, '<img src="data:image/png;base64,aGk="><img src="data:image/png;base64,aGk="><img src="cid:bad%ZZ">')
 })
 
 test('HTML mail keeps an amount separate from a following paragraph, table or heading', () => {

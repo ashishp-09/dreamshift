@@ -1443,6 +1443,8 @@ type Run = {
   idleTimer?: NodeJS.Timeout;
   /** The session is idle while messages restored from before a restart are still unread (checkRestored). */
   lostTimer?: NodeJS.Timeout;
+  /** Follow-up MCP server status poll scheduled after session init. */
+  mcpTimer?: NodeJS.Timeout;
   /** Server mode: the Claude account this session runs on (its usage limits count for that account). */
   account?: string | null;
   /** Which token of that account it runs with (a hash, `tokenId`): a refusal of an older token renews nothing. */
@@ -2942,6 +2944,7 @@ async function driveTurn(task: Task, run: Run, provider: Provider, go: () => Pro
     run.stopCount = stopCount.get(task.id) ?? 0;
     clearTimeout(run.idleTimer);
     clearTimeout(run.lostTimer);
+    clearTimeout(run.mcpTimer);
     run.inbox.close();
     if (!run.parked) endSubagents(task.id, run.toolEvents);
   }
@@ -3475,9 +3478,11 @@ async function readSession(task: Task, run: Run, provider: Provider, q: ReturnTy
         q.supportedCommands().then((c) => updateTask(task.id, { commands: shownCommands(c, terminal) })).catch(() => {});
       }
       // Servers connect in the background: read their state again once they had time.
-      setTimeout(() => {
+      clearTimeout(run.mcpTimer);
+      run.mcpTimer = setTimeout(() => {
         if (running.get(task.id) === run) q.mcpServerStatus().then(note).catch(() => {});
       }, 20_000);
+      run.mcpTimer.unref?.();
     }
     // Usage limits and cost are about the Claude account only (another place uses this Mac's account too).
     if (provider.kind !== 'claude' && (m.type === 'rate_limit_event' || m.type === 'result')) {
@@ -9378,7 +9383,13 @@ function gateAway(t: Task): typeof runGate | null {
       // and an error, which is no answer of the gate.
       let lost = '';
       proc.on('error', (e: Error) => (lost = e.message));
-      const r = await gateResult(proc, timeout, () => proc.kill('SIGKILL'));
+      let held = false;
+      const r = await gateResult(proc, timeout, () => {
+        proc.kill('SIGKILL');
+        // Ended at once: it still waited for the Computer guard's approval, so the gate never ran.
+        held = proc.done;
+      });
+      if (held) return unreachable('the Computer guard has not approved it yet');
       return lost && !r.timedOut ? unreachable(lost) : r;
     };
   }
